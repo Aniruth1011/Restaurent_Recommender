@@ -1,0 +1,80 @@
+data:
+  interactions_path: data/interactions.parquet
+  users_path: data/users.parquet
+  items_path: data/restaurants.parquet
+  output_dir: artifacts
+
+schema:
+  user_id_col: user_id
+  item_id_col: restaurant_id
+  timestamp_col: timestamp
+  rating_col: rating
+  event_col: event_type
+  weight_col: null
+
+  # Use columns that exist in your saved files.
+  user_numeric_cols: []
+  user_categorical_cols:
+    - preferred_price_bucket
+    - home_city
+  item_numeric_cols:
+    - rating_avg
+    - review_count
+    - price_level
+    - latitude
+    - longitude
+  item_categorical_cols:
+    - cuisine
+    - city
+    - dietary_tags
+
+feedback:
+  default_weight: 1.0
+  event_weights:
+    view: 0.2
+    click: 0.5
+    save: 1.0
+    visit: 2.0
+    booking: 2.5
+    rating: 2.0
+  rating_weight_scale: 0.75
+  min_positive_weight: 0.1
+
+training:
+  seed: 42
+  batch_size: 512
+  epochs: 8
+  learning_rate: 0.001
+  embedding_dim: 128
+  hidden_dim: 256
+  num_workers: 0
+  device: auto
+
+i2i:
+  svd_dim: 96
+  content_weight: 0.45
+  collaborative_weight: 0.55
+  n_neighbors: 200
+
+gnn:
+  layers: 3
+  epochs: 20
+  batch_size: 2048
+  learning_rate: 0.001
+  embedding_dim: 128
+  weight_decay: 0.00001
+
+hybrid:
+  weights:
+    two_tower: 0.45
+    i2i: 0.25
+    gnn: 0.20
+    popularity: 0.10
+  group:
+    mean_weight: 0.55
+    least_misery_weight: 0.35
+    disagreement_penalty: 0.10
+  experiment:
+    novelty_weight: 0.55
+    quality_weight: 0.30
+    affinity_weight: 0.15

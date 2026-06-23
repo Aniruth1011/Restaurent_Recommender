@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import normalize
@@ -11,7 +12,6 @@ from recommend_engine import (
     haversine, N_CANDIDATES,
 )
 
-# ── cuisine label -> cat_ columns ────────────────────────────────────────────
 CUISINE_TO_CATS = {
     "Mexican":       ["cat_mexican_restaurant", "cat_taco_restaurant", "cat_tex-mex_restaurant", "cat_burrito_restaurant"],
     "Italian":       ["cat_italian_restaurant", "cat_pizza_restaurant", "cat_pasta_shop"],
@@ -49,22 +49,30 @@ DIETARY_COLS = {
     "halal": "cat_halal_restaurant",
 }
 
-# Active serving model: qe|pure with weights (w_hybrid, w_rating, w_pop)=(0.9,0,0.1).
-#   candidate_mode="qe" -> query-expansion I2I for users with multi-item history
-#   use_hybrid=False    -> "pure" I2I (no popularity alpha-blend into `combined`)
 _CFG = RecConfig(name="serving", candidate_mode="qe", use_hybrid=False,
                  use_mmr=False, w_hybrid=0.9, w_rating=0.0, w_pop=0.1)
 
-# Fallback when there is no I2I query vector at all (true cold popularity case):
-# a pure-pure config returns nothing because `combined` (=I2I) is empty, so rank
-# by popularity instead.
 _POP_CFG = RecConfig(name="popularity", pop_only=True,
                      w_hybrid=0.9, w_rating=0.0, w_pop=0.1)
 
-_G = {}  # loaded artifacts
+_G = {}
 
 
-# ── load ──────────────────────────────────────────────────────────────────────
+def _clamp_experimentation(value):
+    try:
+        pct = int(round(float(value or 0)))
+    except (TypeError, ValueError):
+        pct = 0
+    return max(0, min(100, pct))
+
+
+def _cfg_for_experimentation(base_cfg, experimentation):
+    pct = _clamp_experimentation(experimentation)
+    if pct == 0:
+        return base_cfg
+    explore = pct / 100.0
+    max_candidates = 1200
+    return replace(base_cfg, name=f"{base_cfg.name}_explore_{pct}", use_mmr=True, mmr_lambda=max(0.2, 1.0 - 0.8 * explore), n_candidates=int(base_cfg.n_candidates + (max_candidates - base_cfg.n_candidates) * explore), w_hybrid=max(0.55, base_cfg.w_hybrid - 0.25 * explore), w_rating=base_cfg.w_rating + 0.15 * explore, w_pop=base_cfg.w_pop + 0.10 * explore)
 
 def load_all():
     if _G:
@@ -76,9 +84,6 @@ def load_all():
     ri = ri[~ri.index.duplicated(keep="first")]
     rd = restaurants.set_index("gmap_id")
     rd = rd[~rd.index.duplicated(keep="first")]
-    # Some amenity columns (serves_alcohol, outdoor, live_music) are all-zero in
-    # this dataset; filtering on them would empty the results. Only treat a flag
-    # column as usable if it has at least one positive value.
     candidate_cols = set(AMENITY_COLS.values()) | set(DIETARY_COLS.values())
     usable_cols = {c for c in candidate_cols
                    if c in restaurants.columns and (restaurants[c] > 0).any()}
@@ -97,8 +102,6 @@ def load_all():
           f"{len(_G['dataset_users'])} known users")
 
 
-# ── sanitize ────────────────────────────────────────────────────────────────
-
 def _san(v):
     if isinstance(v, (float, np.floating)):
         f = float(v)
@@ -109,17 +112,7 @@ def _san(v):
         return None
     return v
 
-
-# ── query vectors ─────────────────────────────────────────────────────────────
-
 def vector_from_interactions(liked, neg_weight=0.5):
-    """liked: list of (gmap_id, rating) -> normalized profile embedding.
-
-    Positive interactions (rating >= 4) pull the query vector toward those
-    items; negative feedback (rating <= 2) pushes it away. Disliked items are
-    also in the caller's `seen` set, so they never reappear in results.
-    Returns None when there is no positive signal to anchor on.
-    """
     emb, id_to_idx = _G["emb"], _G["id_to_idx"]
     pos_vecs, pos_ws, neg_vecs = [], [], []
     for gid, rating in liked:
@@ -141,7 +134,6 @@ def vector_from_interactions(liked, neg_weight=0.5):
 
 
 def build_cold_start_vector(prefs):
-    """Average embeddings of top-rated restaurants in the user's stated cuisines."""
     restaurants, emb, id_to_idx = _G["restaurants"], _G["emb"], _G["id_to_idx"]
     cuisines = (prefs or {}).get("cuisines") or []
     cats = []
@@ -159,13 +151,6 @@ def build_cold_start_vector(prefs):
 
 
 def query_scores(qvec, seen, passes_geo, n_candidates=N_CANDIDATES, allowed=None):
-    """Cosine of a query vector over candidate items -> top candidates.
-
-    Two-stage retrieval -> ranking: when `allowed` (cuisine / hard-filter / geo
-    subset) is given, cosine is computed ONLY over that subset rather than the full
-    ~80k catalog. This both (a) ranks within the requested cuisine instead of hoping
-    the global top-N contains it, and (b) is much cheaper (e.g. ~3.5k Chinese vs 80k).
-    """
     emb, item_ids, id_to_idx = _G["emb"], _G["item_ids"], _G["id_to_idx"]
 
     if allowed is not None:
@@ -177,7 +162,6 @@ def query_scores(qvec, seen, passes_geo, n_candidates=N_CANDIDATES, allowed=None
         order = np.argsort(scores)[::-1][:n_candidates]
         return {gids[k]: float(scores[k]) for k in order}
 
-    # no pre-filter: full-catalog scan, geo via passes_geo
     scores = cosine_similarity(qvec, emb)[0]
     for gid in seen:
         i = id_to_idx.get(gid)
@@ -195,7 +179,6 @@ def query_scores(qvec, seen, passes_geo, n_candidates=N_CANDIDATES, allowed=None
 
 
 def _cuisine_ids(cuisines):
-    """gmap_ids matching any of the requested cuisines, or None if no usable cuisine."""
     if not cuisines:
         return None
     restaurants = _G["restaurants"]
@@ -207,15 +190,11 @@ def _cuisine_ids(cuisines):
 
 
 def _geo_ids(user_lat, user_lon, max_miles):
-    """gmap_ids within max_miles of the user (vectorized), or None if no geo given."""
     if user_lat is None or user_lon is None or max_miles is None:
         return None
     rl = _G["rest_locs"]
     d = haversine(user_lat, user_lon, rl["latitude"].values, rl["longitude"].values)
     return set(rl.index[d <= max_miles])
-
-
-# ── hard filters ──────────────────────────────────────────────────────────────
 
 def apply_filters(df, filters):
     filters = filters or {}
@@ -235,9 +214,6 @@ def apply_filters(df, filters):
             df = df[df[cols].max(axis=1) > 0]
     return df
 
-
-# ── record building ───────────────────────────────────────────────────────────
-
 def _pretty_cat(row):
     grp = row.get("category_standardized")
     if isinstance(grp, str) and grp:
@@ -247,9 +223,7 @@ def _pretty_cat(row):
             return c.replace("cat_", "").replace("_", " ").title()
     return "Restaurant"
 
-
 def _records(rec_ids, raw_scores, user_lat, user_lon):
-    """Join restaurant fields; attach a 0..1 display 'match' score from raw_scores."""
     rd, name_map = _G["rd"], _G["name_map"]
     vals = [raw_scores.get(g, 0.0) for g in rec_ids]
     lo, hi = (min(vals), max(vals)) if vals else (0.0, 1.0)
@@ -280,40 +254,29 @@ def _records(rec_ids, raw_scores, user_lat, user_lon):
         out.append(rec)
     return out
 
-
-# ── public: single-user recommend ───────────────────────────────────────────
-
-def recommend(user_id=None, prefs=None, filters=None,
-              user_lat=None, user_lon=None, max_miles=None, n=20):
+def recommend(user_id=None, prefs=None, filters=None, user_lat=None, user_lon=None, max_miles=None, n=20, experimentation=0):
     load_all()
     restaurants = _G["restaurants"]
     passes_geo = _make_geo_filter(_G["rest_locs"], user_lat, user_lon, max_miles)
+    experiment_pct = _clamp_experimentation(experimentation)
+    cfg = _cfg_for_experimentation(_CFG, experiment_pct)
+    pop_cfg = _cfg_for_experimentation(_POP_CFG, experiment_pct)
 
-    # Allowed candidate set from hard filters + explicit cuisine request. An
-    # explicit cuisine steers the result ("show me Indian" -> Indian) even when
-    # the user's taste profile points elsewhere (e.g. Thai/Japanese).
     allowed = None
     if filters:
         allowed = set(apply_filters(restaurants, filters)["gmap_id"])
     cuisine_ids = _cuisine_ids((prefs or {}).get("cuisines"))
     if cuisine_ids is not None:
         allowed = cuisine_ids if allowed is None else (allowed & cuisine_ids)
-    # fold geo into the pre-filter set too, so retrieval scores only the small
-    # in-radius (+cuisine/+filter) subset instead of the whole catalog
     geo_ids = _geo_ids(user_lat, user_lon, max_miles)
     if geo_ids is not None:
         allowed = geo_ids if allowed is None else (allowed & geo_ids)
 
     source = "popularity"
-    # 1. dataset history
     if user_id and user_id in _G["dataset_users"]:
-        scored = score_user(user_id, _G["reviews"], _G["emb"], _G["item_ids"],
-                            _G["id_to_idx"], restaurants, candidate_mode=_CFG.candidate_mode,
-                            user_lat=user_lat, user_lon=user_lon, max_miles=max_miles,
-                            rest_locs=_G["rest_locs"])
+        scored = score_user(user_id, _G["reviews"], _G["emb"], _G["item_ids"], _G["id_to_idx"], restaurants, candidate_mode=cfg.candidate_mode, user_lat=user_lat, user_lon=user_lon, max_miles=max_miles, n_candidates=cfg.n_candidates, rest_locs=_G["rest_locs"])
         source = "history"
     else:
-        # 2. logged likes  3. cold-start prefs  4. popularity
         liked = []
         if user_id:
             try:
@@ -329,28 +292,26 @@ def recommend(user_id=None, prefs=None, filters=None,
             qvec = build_cold_start_vector(prefs)
             if qvec is not None:
                 source = "cold_start"
-        i2i_raw = query_scores(qvec, seen, passes_geo, allowed=allowed) if qvec is not None else {}
+        i2i_raw = query_scores(qvec, seen, passes_geo, n_candidates=cfg.n_candidates, allowed=allowed) if qvec is not None else {}
         pop_raw = popularity_scores(restaurants, seen, passes_geo)
-        # full I2I weight for synthesized vectors (alpha = n_reviews/scale)
         n_reviews = _CFG.alpha_scale if qvec is not None else 0
         scored = {"seen": seen, "i2i_raw": i2i_raw, "pop_raw": pop_raw, "n_reviews": n_reviews}
 
-    # restrict candidate id sets to the allowed (filters + cuisine) set
     if allowed is not None:
         scored["i2i_raw"] = {g: v for g, v in scored["i2i_raw"].items() if g in allowed}
         scored["pop_raw"] = {g: v for g, v in scored["pop_raw"].items() if g in allowed}
 
-    cfg = _CFG if scored["i2i_raw"] else _POP_CFG  # pure cfg needs an I2I vector
-    rec_ids = rank(scored, cfg, _G["emb"], _G["id_to_idx"], _G["ri"], _G["name_map"], n=n)
+    rank_cfg = cfg if scored["i2i_raw"] else pop_cfg
+    rec_ids = rank(scored, rank_cfg, _G["emb"], _G["id_to_idx"], _G["ri"], _G["name_map"], n=n)
     raw = scored["i2i_raw"] if scored["i2i_raw"] else scored["pop_raw"]
     recs = _records(rec_ids, raw, user_lat, user_lon)
     for r in recs:
         r["source"] = source
         r["is_personalised"] = source in ("history", "interactions")
+        r["experimentation"] = experiment_pct
     return recs
 
 
-# ── public: group recommend (the USP) ────────────────────────────────────────
 
 _AGG = {
     "least_misery": min,
@@ -360,7 +321,6 @@ _AGG = {
 
 
 def _member_query_vec(member):
-    """Per-member query vector: dataset history -> logged likes -> cold-start prefs."""
     uid = member.get("user_id")
     if uid and uid in _G["dataset_users"]:
         return build_user_vector(uid, _G["reviews"], _G["emb"], _G["id_to_idx"])
@@ -382,7 +342,6 @@ def group_recommend(members, strategy="least_misery",
     load_all()
     restaurants = _G["restaurants"]
 
-    # union of hard constraints + strictest (min) price
     merged, price_max = {}, 4
     for m in members:
         for k, v in (m.get("filters") or {}).items():
@@ -428,7 +387,6 @@ def group_recommend(members, strategy="least_misery",
     combined = {g: agg([ms.get(g, 0.0) for ms in member_scores]) for g in vids}
     ranked = sorted(combined, key=combined.get, reverse=True)
 
-    # chain-dedupe (one per chain name) then take n
     name_map = _G["name_map"]
     seen_chain, ordered = set(), []
     for g in ranked:
@@ -451,7 +409,6 @@ def group_recommend(members, strategy="least_misery",
     return recs
 
 
-# ── interactions (warm-up) ────────────────────────────────────────────────────
 
 def log_like(user_id, gmap_id, rating=5.0):
     from database import upsert_user, log_interaction
@@ -459,14 +416,12 @@ def log_like(user_id, gmap_id, rating=5.0):
     log_interaction(user_id, gmap_id, float(rating), "explicit")
 
 
-# ── feedback -> profile update ────────────────────────────────────────────────
 
-POS_RATING = 5.0   # 👍
-NEG_RATING = 1.0   # 👎
+POS_RATING = 5.0
+NEG_RATING = 1.0
 
 
 def _cuisine_of(gmap_id):
-    """Best-guess cuisine label for a restaurant from its cat_ columns."""
     rd = _G.get("rd")
     if rd is None or gmap_id not in rd.index:
         return None
@@ -481,7 +436,6 @@ def _cuisine_of(gmap_id):
 
 
 def _update_cuisine_affinity(user_id, gmap_id, delta):
-    """Bump the user's stored cuisine_affinity for this restaurant's cuisine."""
     from database import get_user, upsert_user
     cuisine = _cuisine_of(gmap_id)
     if not cuisine:
@@ -496,12 +450,6 @@ def _update_cuisine_affinity(user_id, gmap_id, delta):
 
 
 def record_feedback(user_id, gmap_id, sentiment):
-    """Record 👍/👎 on a recommendation and update the user's profile.
-
-    Two profile signals are updated:
-      1. an interaction row (drives the I2I query vector next recommend call)
-      2. cuisine_affinity in the user's stored preferences (explicit profile)
-    """
     from database import upsert_user, log_interaction
     up = sentiment == "up"
     rating = POS_RATING if up else NEG_RATING

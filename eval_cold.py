@@ -12,9 +12,6 @@ MAX_DISTANCE_MILES = 50
 N_USERS            = 500
 K                  = 10
 
-
-# ── metrics ───────────────────────────────────────────────────────────────────
-
 def get_chain_name(name):
     return name.lower().strip() if isinstance(name, str) else ""
 

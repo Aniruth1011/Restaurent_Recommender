@@ -9,8 +9,6 @@ from experiment_mmr import (
 )
 from eval_i2i import compute_metrics
 
-# base configs to tune weights for (the chain-metric winners from the sweep).
-# mmr off here to isolate the weight effect; flip use_mmr if you want.
 BASE_CONFIGS = [
     # RecConfig(name="avg|pure", candidate_mode="avg", use_hybrid=False, use_mmr=False),
     # RecConfig(name="qe|pure",  candidate_mode="qe",  use_hybrid=False, use_mmr=False),
@@ -35,12 +33,6 @@ def weight_simplex(step=0.1):
 
 
 def prep_user(base_cfg, scored, ri, name_map):
-    """
-    Precompute everything in rank() that does NOT depend on the final-score
-    weights, so a weight sweep never re-runs the dict normalisation, the
-    alpha-blend, or the pandas .reindex(). Returns numpy arrays aligned to a
-    candidate list, plus per-candidate chain keys for dedupe. None if no cands.
-    """
     i2i = _normalize_dict(scored["i2i_raw"])
     pop = _normalize_dict(scored["pop_raw"])
     if base_cfg.pop_only:
@@ -60,9 +52,8 @@ def prep_user(base_cfg, scored, ri, name_map):
     max_count  = sub["review_count"].max() or 1.0
     combined_arr = np.fromiter((combined[g] for g in cand), dtype=float, count=len(cand))
     rating_arr   = (sub["weighted_avg_rating"].fillna(0) / max_rating).to_numpy()
-    pop_arr      = (sub["review_count"].fillna(0) / max_count).to_numpy()
-    chain_keys = [c.lower().strip() if isinstance(c, str) else ""
-                  for c in (name_map.get(g, "") for g in cand)]
+    pop_arr = (sub["review_count"].fillna(0) / max_count).to_numpy()
+    chain_keys = [c.lower().strip() if isinstance(c, str) else "" for c in (name_map.get(g, "") for g in cand)]
     return cand, combined_arr, rating_arr, pop_arr, chain_keys
 
 
@@ -85,8 +76,7 @@ def _rank_from_prep(prep, weights, max_per_chain, k):
     return out
 
 
-def eval_weights(prep_cache, users, base_cfg, weights, user_ctx,
-                 name_map, restaurants_indexed, k):
+def eval_weights(prep_cache, users, base_cfg, weights, user_ctx, name_map, restaurants_indexed, k):
     """Mean metrics for base_cfg with a given (w_hybrid, w_rating, w_pop)."""
     mlist = []
     for user_id in users:
@@ -195,6 +185,6 @@ def run(n_users=N_USERS, step=0.1, k=K, min_history=MIN_HISTORY, max_miles=MAX_D
 
 if __name__ == "__main__":
     n_users = int(sys.argv[1]) if len(sys.argv) > 1 else N_USERS
-    step    = float(sys.argv[2]) if len(sys.argv) > 2 else 0.1
-    k       = int(sys.argv[3]) if len(sys.argv) > 3 else K
+    step = float(sys.argv[2]) if len(sys.argv) > 2 else 0.1
+    k = int(sys.argv[3]) if len(sys.argv) > 3 else K
     run(n_users=n_users, step=step, k=k)

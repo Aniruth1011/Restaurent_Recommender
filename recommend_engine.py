@@ -7,15 +7,10 @@ from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.preprocessing import normalize
 
 OUTPUT_DIR = Path("output_review")
-# Embeddings served by the API/demo. Override with I2I_EMBED_DIR
-# (e.g. embeddings_i2i_content for the category model). Defaults to frozen baseline.
 EMBED_DIR  = Path(os.environ.get("I2I_EMBED_DIR", "embeddings_i2i"))
 
-N_CANDIDATES      = 200
+N_CANDIDATES = 200
 N_RECOMMENDATIONS = 20
-
-
-# ── config ─────────────────────────────────────────────────────────────────────
 
 @dataclass
 class RecConfig:
@@ -69,13 +64,6 @@ def _rest_locs(restaurants):
 
 
 def _make_geo_filter(rest_locs, user_lat, user_lon, max_miles):
-    """Vectorized geo filter: precompute the in-radius gmap_id set once, then test
-    O(1) set membership.
-
-    The old per-gid `rest_locs.loc[gid]` lookup made popularity_scores ~1.7s/call
-    (it ran over all ~80k rows). This computes haversine over the whole lat/lon
-    array a single time; NaN distances compare False and are excluded.
-    """
     if user_lat is None or user_lon is None or max_miles is None:
         return lambda gid: True
     d = haversine(user_lat, user_lon,
@@ -176,9 +164,7 @@ def get_alpha(user_id, reviews, alpha_scale):
     return min(1.0, n / alpha_scale)
 
 
-def score_user(user_id, reviews, item_embeddings, item_ids, id_to_idx, restaurants,
-               candidate_mode, user_lat=None, user_lon=None, max_miles=None,
-               n_candidates=N_CANDIDATES, rest_locs=None):
+def score_user(user_id, reviews, item_embeddings, item_ids, id_to_idx, restaurants,candidate_mode, user_lat=None, user_lon=None, max_miles=None, n_candidates=N_CANDIDATES, rest_locs=None):
     """
     Compute the user-dependent, config-light signals once.
     Returns a dict reusable across all configs sharing the same candidate_mode.
@@ -245,8 +231,7 @@ def _dedupe_chains_ordered(ordered_ids, name_map, max_per_chain):
     return out
 
 
-def rank(scored, cfg, item_embeddings, id_to_idx, restaurants_indexed, name_map,
-         n=N_RECOMMENDATIONS):
+def rank(scored, cfg, item_embeddings, id_to_idx, restaurants_indexed, name_map,n=N_RECOMMENDATIONS):
     """
     Turn cached user scores into a final ordered gmap_id list under cfg.
     restaurants_indexed: restaurants set_index('gmap_id') with weighted_avg_rating, review_count.
@@ -284,8 +269,7 @@ def rank(scored, cfg, item_embeddings, id_to_idx, restaurants_indexed, name_map,
 
     depth = max(n * 3, 60)
     if cfg.use_mmr:
-        ordered = _mmr_rerank(cand, relevance, item_embeddings, id_to_idx,
-                              depth, cfg.mmr_lambda)
+        ordered = _mmr_rerank(cand, relevance, item_embeddings, id_to_idx,depth, cfg.mmr_lambda)
     else:
         ordered = sorted(cand, key=relevance.get, reverse=True)[:depth]
 
@@ -293,15 +277,11 @@ def rank(scored, cfg, item_embeddings, id_to_idx, restaurants_indexed, name_map,
     return ordered[:n]
 
 
-def recommend(user_id, reviews, item_embeddings, item_ids, id_to_idx, restaurants,
-              cfg=None, user_lat=None, user_lon=None, max_miles=None,
-              n=N_RECOMMENDATIONS):
+def recommend(user_id, reviews, item_embeddings, item_ids, id_to_idx, restaurants, cfg=None, user_lat=None, user_lon=None, max_miles=None, n=N_RECOMMENDATIONS):
     """Standalone convenience: score + rank in one call. Returns a DataFrame."""
     cfg = cfg or RecConfig()
     rest_locs = _rest_locs(restaurants)
-    scored = score_user(user_id, reviews, item_embeddings, item_ids, id_to_idx,
-                         restaurants, cfg.candidate_mode, user_lat, user_lon,
-                         max_miles, cfg.n_candidates, rest_locs)
+    scored = score_user(user_id, reviews, item_embeddings, item_ids, id_to_idx, restaurants, cfg.candidate_mode, user_lat, user_lon, max_miles, cfg.n_candidates, rest_locs)
     ri = restaurants.set_index("gmap_id")
     ri = ri[~ri.index.duplicated(keep="first")]
     name_map = ri["name"].to_dict()

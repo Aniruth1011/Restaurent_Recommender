@@ -8,30 +8,27 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 
-OUTPUT_DIR   = Path("output_review")
-EMBED_DIR    = Path("embeddings_i2i")          # input: frozen 567-dim content vectors
-OUT_DIR      = Path("embeddings_i2i_learned2")  # output: best learned embeddings
+OUTPUT_DIR = Path("output_review")
+EMBED_DIR = Path("embeddings_i2i")
+OUT_DIR = Path("embeddings_i2i_learned2") 
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # --- hyperparameters ---
-HIDDEN       = 256
-DROPOUT      = 0.1
-EPOCHS       = 200
+HIDDEN = 256
+DROPOUT = 0.1
+EPOCHS = 200
 BATCH_SIZE   = 256
-LR           = 1e-3
+LR = 1e-3
 WEIGHT_DECAY = 1e-5
 TEMPERATURE  = 0.07
-VAL_FRAC     = 0.1
-WARMUP_EPOCHS = 10       # linear LR warmup, then cosine anneal to ~0
-EVAL_EVERY    = 10       # epochs between val checks / best-checkpoint updates
-LAMBDAS       = [0.0, 0.3, 1.0, 3.0]   # anchor-loss weights to sweep
-SEED          = 42
+VAL_FRAC = 0.1
+WARMUP_EPOCHS = 10
+EVAL_EVERY = 10
+LAMBDAS = [0.0, 0.3, 1.0, 3.0]
+SEED = 42
 
 torch.manual_seed(SEED)
 rng = np.random.default_rng(SEED)
-
-
-# ── data ────────────────────────────────────────────────────────────────────
 
 def load_item_features():
     """Frozen 567-dim content vectors + their gmap_ids."""
@@ -74,16 +71,7 @@ class PairDataset(Dataset):
         a, b = self.pairs[i]
         return self.feats[a], self.feats[b]
 
-
-# ── model ───────────────────────────────────────────────────────────────────
-
 class ResidualItemEncoder(nn.Module):
-    """
-    Shared (Siamese) residual encoder:
-        output = normalize(x + gate * delta(x))
-    `gate` starts at 0 -> output == content vector == frozen baseline at init.
-    Output dim == input dim (567), so content structure is preserved by default.
-    """
     def __init__(self, dim, hidden=HIDDEN, dropout=DROPOUT):
         super().__init__()
         self.delta = nn.Sequential(
@@ -131,12 +119,8 @@ def retrieval_metrics(query_emb, gallery_emb, pairs, ks=(10, 20, 50)):
     out["median_rank"] = float(np.median(ranks))
     return out
 
-
-# ── one training run for a given anchor weight ────────────────────────────────
-
 def train_one(lambda_anchor, feats, feats_np, train_pairs, val_pairs):
-    loader = DataLoader(PairDataset(feats, train_pairs),
-                        batch_size=BATCH_SIZE, shuffle=True, drop_last=True)
+    loader = DataLoader(PairDataset(feats, train_pairs),batch_size=BATCH_SIZE, shuffle=True, drop_last=True)
 
     model = ResidualItemEncoder(dim=feats_np.shape[1])
     opt = torch.optim.Adam(model.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)

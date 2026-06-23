@@ -1,4 +1,3 @@
-"""FastAPI serving layer for the I2I recommender (this folder's engine)."""
 import uuid
 from typing import List, Optional, Dict, Any
 
@@ -42,6 +41,7 @@ class OnboardRequest(BaseModel):
     user_lat: Optional[float] = None
     user_lon: Optional[float] = None
     max_miles: Optional[float] = 10
+    experimentation: Optional[int] = 0
     n: Optional[int] = 20
 
 
@@ -52,6 +52,7 @@ class RecommendRequest(BaseModel):
     user_lat: Optional[float] = None
     user_lon: Optional[float] = None
     max_miles: Optional[float] = None
+    experimentation: Optional[int] = 0
     n: Optional[int] = 20
 
 
@@ -81,7 +82,7 @@ class InteractionRequest(BaseModel):
 class FeedbackRequest(BaseModel):
     user_id: str
     gmap_id: str
-    sentiment: str  # "up" | "down"
+    sentiment: str
 
 
 @app.post("/users/create")
@@ -105,29 +106,20 @@ def onboard(req: OnboardRequest):
     prefs = {"cuisines": req.cuisines or [],
              "filters": req.filters.dict() if req.filters else {}}
     upsert_user(uid, req.name, prefs)
-    results = serving.recommend(
-        user_id=uid, prefs=prefs,
-        filters=req.filters.dict() if req.filters else {},
-        user_lat=req.user_lat, user_lon=req.user_lon,
-        max_miles=req.max_miles, n=req.n)
+    results = serving.recommend(user_id=uid, prefs=prefs, filters=req.filters.dict() if req.filters else {}, user_lat=req.user_lat, user_lon=req.user_lon, max_miles=req.max_miles, experimentation=req.experimentation, n=req.n)
     return {"user_id": uid, "results": results}
 
 
 @app.post("/recommend")
 def recommend(req: RecommendRequest):
     prefs = {"cuisines": req.cuisines or []}
-    # merge stored prefs for known users
     if req.user_id:
         u = get_user(req.user_id)
         if u and u.get("preferences"):
             stored = u["preferences"]
             if not prefs["cuisines"]:
                 prefs["cuisines"] = stored.get("cuisines", [])
-    results = serving.recommend(
-        user_id=req.user_id, prefs=prefs,
-        filters=req.filters.dict() if req.filters else {},
-        user_lat=req.user_lat, user_lon=req.user_lon,
-        max_miles=req.max_miles, n=req.n)
+    results = serving.recommend(user_id=req.user_id, prefs=prefs, filters=req.filters.dict() if req.filters else {}, user_lat=req.user_lat, user_lon=req.user_lon, max_miles=req.max_miles, experimentation=req.experimentation, n=req.n)
     return {"results": results}
 
 

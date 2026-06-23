@@ -3,7 +3,6 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 
-# reuse the metric + helper functions from eval_i2i so the two evals stay identical
 from eval_i2i import (
     get_chain_name, compute_metrics, print_metrics,
     filter_relevant_by_location,
@@ -12,9 +11,9 @@ from recommend_i2i import load_all, recommend_i2i, get_user_centroid
 
 OUTPUT_DIR = Path("output_review")
 
-MIN_HISTORY        = 2     # default: users with >=2 training reviews
+MIN_HISTORY        = 2
 MAX_DISTANCE_MILES = 50
-N_USERS            = 1000  # cover the whole (small) dense cohort
+N_USERS            = 1000  
 K                  = 20
 
 

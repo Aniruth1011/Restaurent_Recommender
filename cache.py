@@ -1,4 +1,3 @@
-"""Tiny cache: Redis if available, else in-memory dict. JSON values only here."""
 import json
 
 try:
@@ -8,7 +7,6 @@ except ImportError:
     _redis_available = False
 
 _mem = {}
-
 
 class Cache:
     def __init__(self, host="localhost", port=6379, ttl=1800):
@@ -49,6 +47,5 @@ class Cache:
         else:
             for k in [k for k in _mem if k.startswith(f"{ns}:{prefix}")]:
                 _mem.pop(k, None)
-
 
 cache = Cache()

@@ -10,9 +10,6 @@ MAX_DISTANCE_MILES = 50
 N_USERS            = 500
 K                  = 20
 
-
-# ── strict metrics ────────────────────────────────────────────────────────────
-
 def get_chain_name(name):
     return name.lower().strip() if isinstance(name, str) else ""
 
@@ -31,9 +28,6 @@ def ndcg_at_k(recommended_ids, relevant_ids, k):
     idcg = sum(1 / np.log2(i + 2) for i in range(min(len(relevant_ids), k)))
     return dcg / idcg if idcg > 0 else 0
 
-
-# ── soft metrics ──────────────────────────────────────────────────────────────
-
 def get_categories(gmap_id, restaurants_indexed):
     if gmap_id not in restaurants_indexed.index:
         return set()
@@ -46,10 +40,6 @@ def get_categories(gmap_id, restaurants_indexed):
     return set()
 
 def category_hit_at_k(recommended_ids, relevant_ids, restaurants_indexed, k):
-    """
-    Did we recommend at least one restaurant sharing a category
-    with any relevant restaurant?
-    """
     relevant_cats = set()
     for gid in relevant_ids:
         relevant_cats |= get_categories(gid, restaurants_indexed)
@@ -89,10 +79,6 @@ def rating_above_threshold_at_k(recommended_ids, restaurants_indexed, k, thresho
     return count / total if total > 0 else 0.0
 
 def category_recall_at_k(recommended_ids, relevant_ids, restaurants_indexed, k):
-    """
-    Of all unique categories in relevant items, what fraction
-    did we cover in recommendations?
-    """
     relevant_cats = set()
     for gid in relevant_ids:
         relevant_cats |= get_categories(gid, restaurants_indexed)

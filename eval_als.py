@@ -2,8 +2,7 @@ import pandas as pd
 import numpy as np
 import pickle
 from pathlib import Path
-from recommend import (hybrid_recommend, rerank, build_interaction_matrix,
-                       MODELS_DIR, OUTPUT_DIR)
+from recommend import (hybrid_recommend, rerank, build_interaction_matrix, MODELS_DIR, OUTPUT_DIR)
 
 MIN_HISTORY = 1
 MAX_DISTANCE_MILES = None
@@ -18,18 +17,12 @@ def get_chain_name(name):
 def precision_at_k(recommended_ids, relevant_ids, k):
     return len(set(recommended_ids[:k]) & set(relevant_ids)) / k
 
-
 def recall_at_k(recommended_ids, relevant_ids, k):
     hits = len(set(recommended_ids[:k]) & set(relevant_ids))
     return hits / len(relevant_ids) if relevant_ids else 0
 
-
 def ndcg_at_k(recommended_ids, relevant_ids, k):
-    dcg = sum(
-        1 / np.log2(i + 2)
-        for i, gid in enumerate(recommended_ids[:k])
-        if gid in relevant_ids
-    )
+    dcg = sum( 1 / np.log2(i + 2) for i, gid in enumerate(recommended_ids[:k]) if gid in relevant_ids)
     idcg = sum(1 / np.log2(i + 2) for i in range(min(len(relevant_ids), k)))
     return dcg / idcg if idcg > 0 else 0
 
@@ -70,8 +63,8 @@ def compute_metrics(recommended_ids, relevant_ids, relevant_chains, name_map, k)
     recommended_chains = [get_chain_name(name_map.get(g, "")) for g in recommended_ids]
     return {
         "precision":  precision_at_k(recommended_ids, relevant_ids, k),
-        "recall":     recall_at_k(recommended_ids, relevant_ids, k),
-        "ndcg":       ndcg_at_k(recommended_ids, relevant_ids, k),
+        "recall": recall_at_k(recommended_ids, relevant_ids, k),
+        "ndcg": ndcg_at_k(recommended_ids, relevant_ids, k),
         "chain_prec": sum(1 for c in recommended_chains[:k] if c in relevant_chains and c != "") / k,
         "hit_strict": 1 if len(set(recommended_ids[:k]) & set(relevant_ids)) > 0 else 0,
         "hit_chain":  1 if any(c in relevant_chains and c != "" for c in recommended_chains[:k]) else 0,

@@ -12,10 +12,10 @@ from eval_i2i import (
 
 OUTPUT_DIR = Path("output_review")
 
-MIN_HISTORY        = 1
+MIN_HISTORY = 1
 MAX_DISTANCE_MILES = 50
-N_USERS            = 500
-K                  = 20
+N_USERS = 500
+K = 20
 
 
 def build_grid():
@@ -56,8 +56,7 @@ def load_eval_data():
     rating_df = restaurants[["gmap_id", "weighted_avg_rating"]].set_index("gmap_id")
     restaurants_indexed = restaurants_indexed.join(rating_df, how="left")
 
-    return (test, train, item_embeddings, item_ids, id_to_idx, restaurants,
-            reviews, name_map, restaurants_indexed)
+    return (test, train, item_embeddings, item_ids, id_to_idx, restaurants, reviews, name_map, restaurants_indexed)
 
 
 def pick_users(test, train, n_users, min_history):
@@ -68,16 +67,7 @@ def pick_users(test, train, n_users, min_history):
     return rng.choice(valid, min(n_users, len(valid)), replace=False)
 
 
-def build_score_cache(sample_users, test, train, reviews, restaurants,
-                      item_embeddings, item_ids, id_to_idx, name_map,
-                      modes_needed, max_miles, rest_locs):
-    """
-    Run the expensive cosine pass once per (user, candidate_mode) and cache it.
-    Returns (user_ctx, score_cache) where
-      user_ctx[user]   = (relevant_ids, relevant_chains)
-      score_cache[user][mode] = scored dict from score_user()
-    Both experiment_mmr and tune_weights reuse this so scoring is never duplicated.
-    """
+def build_score_cache(sample_users, test, train, reviews, restaurants, item_embeddings, item_ids, id_to_idx, name_map, modes_needed, max_miles, rest_locs):
     score_cache, user_ctx = {}, {}
     print("Scoring users (cached per candidate_mode)...")
     for ui, user_id in enumerate(sample_users):
@@ -85,8 +75,7 @@ def build_score_cache(sample_users, test, train, reviews, restaurants,
         if not relevant_ids:
             continue
         user_lat, user_lon = get_user_centroid(user_id, train, restaurants)
-        relevant_ids = filter_relevant_by_location(relevant_ids, user_lat, user_lon,
-                                                    restaurants, max_miles)
+        relevant_ids = filter_relevant_by_location(relevant_ids, user_lat, user_lon,restaurants, max_miles)
         if not relevant_ids:
             continue
         relevant_chains = set(get_chain_name(name_map.get(g, "")) for g in relevant_ids)
@@ -138,8 +127,7 @@ def run(n_users=N_USERS, k=K, min_history=MIN_HISTORY, max_miles=MAX_DISTANCE_MI
             rec_ids = rank(scored, cfg, item_embeddings, id_to_idx, ri, name_map, n=k)
             if not rec_ids:
                 continue
-            mlist.append(compute_metrics(rec_ids, relevant_ids, relevant_chains,
-                                         name_map, restaurants_indexed, k))
+            mlist.append(compute_metrics(rec_ids, relevant_ids, relevant_chains,name_map, restaurants_indexed, k))
         if not mlist:
             continue
         row = {"config": cfg.name, "n_eval": len(mlist)}
@@ -168,12 +156,11 @@ def run(n_users=N_USERS, k=K, min_history=MIN_HISTORY, max_miles=MAX_DISTANCE_MI
     print(f"\nFull results written to {out_path}")
 
     best = df.iloc[0]
-    print(f"\nBest config by chain NDCG: {best['config']}  "
-          f"(hit_chain={best['hit_chain']:.4f}, chain_ndcg={best['chain_ndcg']:.4f})")
+    print(f"\nBest config by chain NDCG: {best['config']}  "f"(hit_chain={best['hit_chain']:.4f}, chain_ndcg={best['chain_ndcg']:.4f})")
     return df
 
 
 if __name__ == "__main__":
     n_users = int(sys.argv[1]) if len(sys.argv) > 1 else N_USERS
-    k       = int(sys.argv[2]) if len(sys.argv) > 2 else K
+    k = int(sys.argv[2]) if len(sys.argv) > 2 else K
     run(n_users=n_users, k=k)

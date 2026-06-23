@@ -60,7 +60,7 @@ def load_artifacts():
     item_embeddings = np.load(EMBED_DIR / "item_embeddings.npy")
     item_ids        = np.load(EMBED_DIR / "item_embedding_ids.npy", allow_pickle=True)
     restaurants     = pd.read_parquet(OUTPUT_DIR / "restaurants.parquet")
-    reviews         = pd.read_parquet(OUTPUT_DIR / "reviews.parquet")
+    reviews = pd.read_parquet(OUTPUT_DIR / "reviews.parquet")
     id_to_idx       = {gid: i for i, gid in enumerate(item_ids)}
     return item_embeddings, item_ids, id_to_idx, restaurants, reviews
 

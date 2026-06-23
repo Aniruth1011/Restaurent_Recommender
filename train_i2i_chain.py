@@ -15,7 +15,6 @@ OUT_DIR    = Path("embeddings_i2i_chain")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 RAW_RESTAURANTS = "restaurants_only.csv"
 
-# --- hyperparameters ---
 EPOCHS          = 40
 PAIRS_PER_EPOCH = 100_000
 BATCH_SIZE      = 512
@@ -24,15 +23,13 @@ WEIGHT_DECAY    = 1e-5
 WARMUP_EPOCHS   = 3
 EVAL_EVERY      = 5
 TEMPERATURE     = 0.07
-LAMBDA_ANCHOR   = 0.5        # lighter anchor than the cuisine model: let brands tighten
+LAMBDA_ANCHOR   = 0.5
 GENERIC_TAGS    = {"restaurant", "store", "establishment"}
 SEED            = 42
 
 torch.manual_seed(SEED)
 rng = np.random.default_rng(SEED)
 
-
-# ── labels: brand name (positives) + category (hard negatives) ────────────────
 
 def load_labels(ids):
     rest = pd.read_parquet(OUTPUT_DIR / "restaurants.parquet")[["gmap_id", "name"]]

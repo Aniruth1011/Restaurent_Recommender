@@ -23,17 +23,14 @@ BATCH_SIZE        = 512
 LR                = 1e-3
 WEIGHT_DECAY      = 1e-5
 WARMUP_EPOCHS     = 3
-EVAL_EVERY        = 5         # epochs between the (expensive) category-coherence proxy
-LAMBDA_ANCHOR     = 1.0       # keep close to content; this signal is dense so less drift needed
+EVAL_EVERY        = 5
+LAMBDA_ANCHOR     = 1.0
 GENERIC_TAGS      = {"restaurant", "store", "establishment"}
 MIN_CAT_MEMBERS   = 5
 SEED              = 42
 
 torch.manual_seed(SEED)
 rng = np.random.default_rng(SEED)
-
-
-# ── content labels ────────────────────────────────────────────────────────────
 
 def load_categories(ids):
     """Return cats_by_row (list[set]) aligned to the embedding row order."""
@@ -92,9 +89,6 @@ class CategoryPairDataset(Dataset):
             tries += 1
         return self.feats[a], self.feats[b]
 
-
-# ── content-coherence proxy ───────────────────────────────────────────────────
-
 @torch.no_grad()
 def category_neighbor_precision(emb, cats_by_row, n_query=1000, k=10):
     """For sampled items: fraction of top-k neighbors sharing >=1 category. Higher = better."""
@@ -112,9 +106,6 @@ def category_neighbor_precision(emb, cats_by_row, n_query=1000, k=10):
             if qi & cats_by_row[j]:
                 hits += 1
     return hits / total if total else 0.0
-
-
-# ── main ──────────────────────────────────────────────────────────────────────
 
 def main():
     print("Loading frozen content vectors...")

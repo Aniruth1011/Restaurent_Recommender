@@ -1,13 +1,3 @@
-"""
-demo.py — Gradio front-end for the I2I recommender (this folder's engine).
-
-Tabs:
-  ✨ New here   — cold-start onboarding: collect cuisines / location / price /
-                  dietary+amenities, get recommendations + map instantly, then
-                  "like" places to warm up the profile.
-  🧑 For You    — returning user_id -> personalised recommendations + map.
-  👥 Group      — the USP: recommend for a whole group with 3 strategies.
-"""
 import gradio as gr
 import requests
 import folium
@@ -20,7 +10,6 @@ CUISINE_OPTIONS = [
     "Seafood", "Vegan", "BBQ", "Cafe", "Bar",
 ]
 
-# offline-safe city -> (lat, lon); Nominatim used if reachable, else this table
 CITY_COORDS = {
     "los angeles": (34.0522, -118.2437), "san francisco": (37.7749, -122.4194),
     "san diego": (32.7157, -117.1611), "sacramento": (38.5816, -121.4944),
@@ -48,7 +37,6 @@ def resolve_city(city):
     return 34.0522, -118.2437
 
 
-# ─── styling ────────────────────────────────────────────────────────────────
 CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=DM+Sans:wght@300;400;500&display=swap');
 :root{--bg:#08080f;--surface:#10101a;--surface2:#18182a;--accent:#ff6b35;--accent2:#ffd166;--text:#ede8f0;--text-dim:#7a7a99;--border:#22223a;--success:#4ade80;--radius:14px;}
@@ -82,7 +70,6 @@ HEADER_HTML = """
 """
 
 
-# ─── rendering ───────────────────────────────────────────────────────────────
 def make_map(restaurants, center_lat=None, center_lon=None):
     pts = [r for r in restaurants if r.get("latitude") and r.get("longitude")]
     if not pts:
@@ -172,8 +159,15 @@ def _filters_dict(price, alcohol, outdoor, wheelchair, kid, music, resv, vegan, 
     return f
 
 
+def _experimentation_value(value):
+    try:
+        pct = int(round(float(value or 0)))
+    except (TypeError, ValueError):
+        pct = 0
+    return max(0, min(100, pct))
+
+
 def _picks(results):
-    """Build like + dislike pickers: choices for both + a {label: gmap_id} map."""
     labels, m = [], {}
     for i, r in enumerate(results):
         lbl = f"{i+1}. {str(r.get('name',''))[:42]}"
@@ -200,21 +194,17 @@ SORT_OPTIONS = ["✨ Best match", "📍 Nearest", "⭐ Top rated"]
 
 
 def _sort_results(results, sort_by):
-    """Re-order the API results client-side. API returns best-match order."""
     rs = list(results or [])
     if sort_by == "📍 Nearest":
         rs.sort(key=lambda r: (r.get("distance_miles") is None,
                                r.get("distance_miles") if r.get("distance_miles") is not None else 1e9))
     elif sort_by == "⭐ Top rated":
         rs.sort(key=lambda r: (r.get("avg_rating") or 0), reverse=True)
-    else:  # ✨ Best match — similarity / match score
-        rs.sort(key=lambda r: (r.get("final_score") or 0), reverse=True)
+    else:
+        return rs
     return rs
 
 
-# ─── login ────────────────────────────────────────────────────────────────────
-# Two paths, no mode toggle: type an ID to sign back in, or a name to create a
-# new account. ID wins if both are filled.
 def _welcome_new(uid, name):
     nm = (name or "").strip() or "there"
     return (f"<div style='background:linear-gradient(135deg,rgba(255,107,53,.12),transparent);"
@@ -237,12 +227,10 @@ def _welcome_back(uid, name):
 
 
 def login_fn(name, uid_in):
-    """Returns: active_uid, status HTML, app-panel visibility update."""
     hide, show = gr.update(visible=False), gr.update(visible=True)
     uid = (uid_in or "").strip()
     name = (name or "").strip()
 
-    # returning: an ID was entered -> verify it
     if uid:
         try:
             r = requests.get(f"{API_URL}/users/{uid}", timeout=15)
@@ -254,7 +242,6 @@ def login_fn(name, uid_in):
             return "", f"<div style='color:#ff6b35;padding:14px'>⚠️ {e}</div>", hide
         return uid, _welcome_back(uid, u.get("name")), show
 
-    # new: no ID -> create an account (name optional)
     try:
         r = requests.post(f"{API_URL}/users/create",
                           params={"name": name or None}, timeout=15)
@@ -264,36 +251,25 @@ def login_fn(name, uid_in):
     return new_uid, _welcome_new(new_uid, name), show
 
 
-# ─── recommend (cold-start for new users, personalised for returning, same call) ─
-def _do_recommend(user_id, cuisines, city, radius, price, alcohol, outdoor,
-                  wheelchair, kid, music, resv, vegan, veg, gf):
+def _do_recommend(user_id, cuisines, city, radius, price, alcohol, outdoor, wheelchair, kid, music, resv, vegan, veg, gf, experimentation=0):
     lat, lon = resolve_city(city)
     filters = _filters_dict(price, alcohol, outdoor, wheelchair, kid, music, resv, vegan, veg, gf)
-    resp = requests.post(f"{API_URL}/recommend", json={
-        "user_id": user_id.strip(), "cuisines": cuisines or [], "filters": filters,
-        "user_lat": lat, "user_lon": lon, "max_miles": float(radius), "n": 20,
-    }, timeout=60)
+    resp = requests.post(f"{API_URL}/recommend", json={"user_id": user_id.strip(), "cuisines": cuisines or [], "filters": filters, "user_lat": lat, "user_lon": lon, "max_miles": float(radius), "n": 20, "experimentation": _experimentation_value(experimentation)}, timeout=60)
     return resp.json().get("results", []), lat, lon
 
 
 def _render(results, lat, lon, sort_by, banner=""):
-    """Sort + build all six discover outputs from a raw results list."""
     shown = _sort_results(results, sort_by)
     like_p, dislike_p, pmap = _picks(shown)
     return (banner + format_results_html(shown), make_map(shown, lat, lon),
             like_p, dislike_p, pmap, results)
 
 
-def post_login_recommend(user_id, city, radius, sort_by):
-    """Right after login, auto-show recommendations so a returning user lands on
-    personalised picks (from history/likes) without having to hit Find. New users
-    with no history fall back to popular picks."""
+def post_login_recommend(user_id, city, radius, sort_by, experimentation=0):
     if not user_id or not user_id.strip():
-        return tuple(gr.update() for _ in range(6))   # leave all _disc_outputs unchanged
+        return tuple(gr.update() for _ in range(6))
     try:
-        results, lat, lon = _do_recommend(
-            user_id, [], city, radius, "Any",
-            False, False, False, False, False, False, False, False, False)
+        results, lat, lon = _do_recommend(user_id, [], city, radius, "Any", False, False, False, False, False, False, False, False, False, experimentation)
     except Exception as e:
         return (f"<div style='color:#ff6b35;padding:16px'>⚠️ {e}</div>", "", *_empty_picks(), [])
     if not results:
@@ -304,14 +280,12 @@ def post_login_recommend(user_id, city, radius, sort_by):
     return _render(results, lat, lon, sort_by, banner=banner)
 
 
-def discover_fn(user_id, cuisines, city, radius, price, alcohol, outdoor, wheelchair,
-                kid, music, resv, vegan, veg, gf, sort_by):
+def discover_fn(user_id, cuisines, city, radius, price, alcohol, outdoor, wheelchair, kid, music, resv, vegan, veg, gf, experimentation, sort_by):
     if not user_id or not user_id.strip():
         return ("<div style='color:#ff6b35;padding:16px'>⚠️ Log in first.</div>", "",
                 *_empty_picks(), [])
     try:
-        results, lat, lon = _do_recommend(user_id, cuisines, city, radius, price, alcohol,
-                                          outdoor, wheelchair, kid, music, resv, vegan, veg, gf)
+        results, lat, lon = _do_recommend(user_id, cuisines, city, radius, price, alcohol, outdoor, wheelchair, kid, music, resv, vegan, veg, gf, experimentation)
     except Exception as e:
         return f"<div style='color:#ff6b35;padding:16px'>⚠️ {e}</div>", "", *_empty_picks(), []
     if not results:
@@ -322,7 +296,6 @@ def discover_fn(user_id, cuisines, city, radius, price, alcohol, outdoor, wheelc
 
 
 def resort_fn(results, sort_by):
-    """Re-render existing results under a new sort — no API call."""
     if not results:
         return "", "", *_empty_picks()
     shown = _sort_results(results, sort_by)
@@ -330,7 +303,6 @@ def resort_fn(results, sort_by):
     return format_results_html(shown), make_map(shown), like_p, dislike_p, pmap
 
 
-# ─── feedback: record 👍/👎, update profile, then re-fetch ─────────────────────
 def _send_fb(user_id, labels, state_map, sentiment):
     sent = 0
     for lbl in (labels or []):
@@ -347,8 +319,7 @@ def _send_fb(user_id, labels, state_map, sentiment):
     return sent
 
 
-def refine_fn(user_id, liked, disliked, state_map, cuisines, city, radius, price,
-              alcohol, outdoor, wheelchair, kid, music, resv, vegan, veg, gf, sort_by):
+def refine_fn(user_id, liked, disliked, state_map, cuisines, city, radius, price, alcohol, outdoor, wheelchair, kid, music, resv, vegan, veg, gf, experimentation, sort_by):
     if not user_id or not user_id.strip():
         return "<div style='color:#ff6b35;padding:16px'>⚠️ Log in and get recommendations first.</div>", "", *_empty_picks(), []
     if not liked and not disliked:
@@ -357,10 +328,8 @@ def refine_fn(user_id, liked, disliked, state_map, cuisines, city, radius, price
     state_map = state_map or {}
     up = _send_fb(uid, liked, state_map, "up")
     down = _send_fb(uid, disliked, state_map, "down")
-    # re-fetch — feedback now steers the query vector (likes pull toward, dislikes push away)
     try:
-        results, lat, lon = _do_recommend(uid, cuisines, city, radius, price, alcohol,
-                                          outdoor, wheelchair, kid, music, resv, vegan, veg, gf)
+        results, lat, lon = _do_recommend(uid, cuisines, city, radius, price, alcohol, outdoor, wheelchair, kid, music, resv, vegan, veg, gf, experimentation)
     except Exception as e:
         return f"<div style='color:#ff6b35;padding:16px'>⚠️ {e}</div>", "", *_empty_picks(), []
     note = (f"<div style='color:#4ade80;font-size:12px;margin-bottom:10px'>"
@@ -368,7 +337,6 @@ def refine_fn(user_id, liked, disliked, state_map, cuisines, city, radius, price
     return _render(results, lat, lon, sort_by, note)
 
 
-# ─── Group (USP) ─────────────────────────────────────────────────────────────
 def group_fn(strategy, city, radius, price,
              m1n, m1c, m1v, m1a, m1o, m2n, m2c, m2v, m2a, m2o,
              m3n, m3c, m3v, m3a, m3o, include_m3):
@@ -413,7 +381,6 @@ def group_fn(strategy, city, radius, price,
     return banner + format_results_html(results, show_breakdown=True), make_map(results, lat, lon)
 
 
-# ─── amenity widget helper ──────────────────────────────────────────────────────
 def _amenities():
     with gr.Row():
         a = gr.Checkbox(label="🍺 Bar / Alcohol")
@@ -436,9 +403,7 @@ def build_ui():
         gr.HTML(HEADER_HTML)
         with gr.Tabs():
 
-            # ── Discover (login + recommend; new & returning users together) ──
             with gr.Tab("🍽 Discover"):
-                # ---- login (no toggle: name = new account, ID = sign back in) ----
                 with gr.Group():
                     gr.HTML("<div style='font-family:Playfair Display,serif;font-size:19px;color:#ede8f0;padding:4px 2px'>Sign in</div>"
                             "<div style='color:#9a9ab8;font-size:13px;margin:0 0 8px'>Coming back? Enter your <b>User ID</b>. New here? Leave it blank, type a <b>name</b>, and we'll create your account.</div>")
@@ -446,9 +411,8 @@ def build_ui():
                     dc_name = gr.Textbox(label="✨ New — your name", placeholder="e.g. Alex")
                     dc_login_btn = gr.Button("Continue →", variant="primary")
                     dc_login_status = gr.HTML()
-                dc_uid = gr.Textbox(visible=False)  # resolved active user id
+                dc_uid = gr.Textbox(visible=False)
 
-                # ---- app panel (revealed after login) ----
                 with gr.Group(visible=False) as dc_app:
                     with gr.Row(equal_height=False):
                         with gr.Column(scale=1, min_width=320):
@@ -456,6 +420,7 @@ def build_ui():
                             with gr.Group():
                                 dc_city = gr.Textbox(label="📍 City or area", value="Los Angeles")
                                 dc_radius = gr.Slider(1, 50, value=10, step=1, label="Search radius (miles)")
+                                dc_experimentation = gr.Slider(0, 100, value=0, step=5, label="Experimentation (0 = no, 100 = completely new)")
                                 dc_price = gr.Radio(["Any", "$", "$$", "$$$", "$$$$"], value="Any", label="Max price")
                             with gr.Group():
                                 gr.HTML("<div style='font-size:11px;color:#7a7a99;padding:6px 0'>✨ DIETARY & AMENITIES</div>")
@@ -473,25 +438,15 @@ def build_ui():
                             dc_res = gr.HTML()
                             dc_map = gr.HTML()
 
-                _disc_inputs = [dc_uid, dc_cuisines, dc_city, dc_radius, dc_price,
-                                dc_a, dc_o, dc_w, dc_k, dc_mu, dc_rv, dc_vg, dc_ve, dc_g, dc_sort]
+                _disc_inputs = [dc_uid, dc_cuisines, dc_city, dc_radius, dc_price, dc_a, dc_o, dc_w, dc_k, dc_mu, dc_rv, dc_vg, dc_ve, dc_g, dc_experimentation, dc_sort]
                 _disc_outputs = [dc_res, dc_map, dc_likes, dc_dislikes, dc_pickmap, dc_results]
 
-                dc_login_btn.click(login_fn, [dc_name, dc_id],
-                                   [dc_uid, dc_login_status, dc_app]).then(
-                    post_login_recommend, [dc_uid, dc_city, dc_radius, dc_sort],
-                    _disc_outputs)
+                dc_login_btn.click(login_fn, [dc_name, dc_id], [dc_uid, dc_login_status, dc_app]).then(post_login_recommend, [dc_uid, dc_city, dc_radius, dc_sort, dc_experimentation], _disc_outputs)
                 dc_btn.click(discover_fn, inputs=_disc_inputs, outputs=_disc_outputs)
                 dc_sort.change(resort_fn, inputs=[dc_results, dc_sort],
                                outputs=[dc_res, dc_map, dc_likes, dc_dislikes, dc_pickmap])
-                dc_like_btn.click(
-                    refine_fn,
-                    inputs=[dc_uid, dc_likes, dc_dislikes, dc_pickmap, dc_cuisines, dc_city,
-                            dc_radius, dc_price, dc_a, dc_o, dc_w, dc_k, dc_mu, dc_rv,
-                            dc_vg, dc_ve, dc_g, dc_sort],
-                    outputs=_disc_outputs)
+                dc_like_btn.click(refine_fn, inputs=[dc_uid, dc_likes, dc_dislikes, dc_pickmap, dc_cuisines, dc_city, dc_radius, dc_price, dc_a, dc_o, dc_w, dc_k, dc_mu, dc_rv, dc_vg, dc_ve, dc_g, dc_experimentation, dc_sort], outputs=_disc_outputs)
 
-            # ── Group (USP) ──
             with gr.Tab("👥 Group — Our Speciality"):
                 gr.HTML("<div style='background:linear-gradient(135deg,rgba(255,107,53,.08),rgba(255,209,102,.05));border:1px solid rgba(255,107,53,.2);border-radius:14px;padding:18px 22px;margin:8px 0 20px'><div style='font-family:Playfair Display,serif;font-size:20px;color:#ede8f0'>Group Recommendation Engine</div><div style='color:#9a9ab8;font-size:14px;margin-top:6px;line-height:1.6'>One's vegan, another wants a bar, a third's bringing kids? Add everyone's tastes and constraints and we'll find one place that works for the whole group.</div></div>")
                 with gr.Row(equal_height=False):
@@ -541,10 +496,8 @@ def build_ui():
 
 if __name__ == "__main__":
     import os
-    # Env overrides: GRADIO_SERVER_PORT (default 7860) and SHARE=1 -> public *.gradio.live link.
     port = int(os.environ.get("GRADIO_SERVER_PORT", "7860"))
     share = os.environ.get("SHARE", "0") not in ("0", "", "false", "False")
-    # Gradio 6 moved `css` from Blocks() to launch(); fall back for older 4.x.
     ui = build_ui()
     try:
         ui.launch(server_name="0.0.0.0", server_port=port, share=share, css=CSS)

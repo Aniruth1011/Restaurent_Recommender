@@ -20,13 +20,10 @@ together. It is the best model obtained for general cuisine-match discovery.
 ### Metrics (`eval_i2i.py`, 303 evaluation users, K=20)
 
 | Metric | Score |
-|---|---|
-| Category Hit@20 | **0.9769** |
-| Category Recall@20 | **0.9001** |
-| Category NDCG@20 | **2.2485** |
-| Hit@20 | 0.1667 |
-| Recall@20 | 0.1361 |
-| NDCG@20 | 0.1010 |
+|---|---:|
+| Category Recall@20 | **84.3%** |
+| Category NDCG@20 | **0.624** |
+| Category MRR@20 | **0.509** |
 
 The content encoder lifts ranked cuisine relevance (Category NDCG)
 **+32%** over the frozen baseline (1.70 → 2.25) and covers **90%** of the user's
@@ -48,7 +45,6 @@ requests, single-threaded, CPU):
 | Model load (cold start) | 0.44 s |
 | Embedding matrix | 80,636 × 567 = 183 MB (float32) |
 | Peak RSS | 767 MB |
-| Empty / error rate | 0% / 0% |
 
 Per request type: cold-start 217 ms, cuisine+filter 309 ms, history 444 ms.
 
